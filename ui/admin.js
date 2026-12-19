@@ -10,7 +10,7 @@ const channel='https://whatsapp.com/channel/0029Vb9T29L1t90ZUfJIS62a'
 const iso=d=>new Date(d*86400000).toISOString().slice(0,10)
 const date=a=>a.end?iso(a.end):'Last Date Not Announced'
 async function api(path,body){
-const res=await fetch("/api/"+path,{cache:"no-store",method:body?"POST":"GET",headers:{"X-Portal":"1","X-Admin-Session":session},body:body?(body instanceof FormData?body:JSON.stringify(body)):undefined});if(res.status===403&&session){lock();throw Error("Session ended. Sign in again.")}
+const res=await fetch("/api/"+path,{cache:"no-store",method:body?"POST":"GET",headers:{"X-Portal":"1","X-Admin-Session":session,...(setupKey&&["setup","setup-info"].includes(path)?{"X-Setup-Key":setupKey}:{})},body:body?(body instanceof FormData?body:JSON.stringify(body)):undefined,redirect:"error"}).catch(()=>{throw Error("Connection failed at /api/"+path+". Check your network and try again.")});if(res.status===403&&session){lock();throw Error("Session ended. Sign in again.")}
 const r=await res.json();if(!res.ok)throw Error(r.error||'Please sign in again');return r}
 function message(s){msg.textContent=s;scrollTo(0,0)}
 window.onunhandledrejection=e=>message(e.reason.message)
@@ -75,7 +75,8 @@ session='';clearTimeout(expiry);state=null;files=[];tabs.innerHTML='';modal.clos
 logout.onclick=async()=>{try{await api('logout',{})}finally{lock()}}
 window.addEventListener('pageshow',e=>{if(e.persisted)lock()})
 async function login(note=''){
-const setup=(await api('setup-info')).email
+let setup;try{setup=(await api('setup-info')).email}catch(e){message(e.message);return}
+if(setupKey&&!setup){setupKey='';note='Invitation expired, invalid or already used. Sign in if you already set your password.'}
 area.innerHTML=`<section id=auth><h1>${setup?'Set your admin password':'Admin sign in'}</h1>
 <p>${setup?'Create a separate password for PakEdu. Use a unique password, not your email password.':'Manage university admissions with your PakEdu account.'}</p>
 <form id=authForm method=post><label>Email address<input id=loginEmail type=email autocomplete=username required ${setup?'readonly':''}></label>
