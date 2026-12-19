@@ -1,0 +1,13 @@
+{
+  "name": "pakedu-admissions",
+  "main": "server.mjs",
+  "compatibility_date": "2025-06-01",
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pakedu-live",
+      "database_id": "813baa64-5bd3-4afd-967b-2f0e30b529de"
+    }
+  ]
+}
