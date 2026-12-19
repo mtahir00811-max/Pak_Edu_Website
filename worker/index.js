@@ -87,13 +87,34 @@ await q('INSERT INTO invites VALUES(?,?,?)',e,await digest(key),now+86400000).ru
 return json({invite:key})}}
 else{check(/^https:\/\/whatsapp\.com\/channel\/[a-zA-Z0-9]+$/.test(b.channel)&&/^\d{7,15}$|^$/.test(b.phone));await q('INSERT OR REPLACE INTO settings VALUES(1,?)',JSON.stringify({phone:b.phone,channel:b.channel})).run()}
 return json({ok:true})}
+const split=p==='/api/publish'
+let uid,scope,payload
+const pending=[]
+if(split||p==='/api/upload-part'){
+payload=await req.json()
+uid=payload.uid
+check(typeof uid==='string'&&/^[a-f0-9-]{36}$/.test(uid))
+scope=await digest(email+'|'+uid)
+await q('CREATE TABLE IF NOT EXISTS upload_parts (scope TEXT, name TEXT, offset_bytes INTEGER, content BLOB, touched INTEGER, PRIMARY KEY(scope,name,offset_bytes))').run()
+await q('DELETE FROM upload_parts WHERE touched<?',now-86400000).run()
+const done=await q("SELECT content AS id FROM upload_parts WHERE scope=? AND name='done'",scope).first()
+if(done)return json({id:done.id})
+if(!split){
+const {key,i,content}=payload
+check(typeof key==='string'&&/^[a-f0-9-]{36}(-sm)?$/.test(key)&&Number.isInteger(i)&&i>=0&&i<6000000&&i%65536===0&&typeof content==='string'&&content.length<=87400)
+const raw=atob(content)
+check(raw.length>0&&raw.length<=65536&&i+raw.length<=6000000)
+if(!i)check(raw.slice(0,4)==='RIFF'&&raw.slice(8,12)==='WEBP','Invalid WebP')
+await q('INSERT OR REPLACE INTO upload_parts VALUES(?,?,?,?,?)',scope,key,i,Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer,now).run()
+return json({ok:true})
+}}
 const id=Number(url.searchParams.get('id')||0)
 const row=id?await q('SELECT * FROM posts WHERE id=?',id).first():null
 check(!id||row&&(owner||row.author===email),'Post unavailable',403)
 const old=row?parse(row):{images:[],sizes:[]}
 if(p==='/api/delete'){check(owner&&row,'Owner only',403);await q('DELETE FROM posts WHERE id=?',id).run();await bucket.delete(keys(old));return json({ok:true})}
-check(p==='/api/save')
-const form=await req.formData(),b=JSON.parse(form.get('data'))
+check(split||p==='/api/save')
+const form=split?null:await req.formData(),b=split?payload.data:JSON.parse(form.get('data'))
 const a={images:[],sizes:[],e:!!b.e}
 for(const k of ['n','c','p','province','type','level','session','description','link','official']){
 a[k]=String(b[k]||'').trim();check(a[k].length<=(k==='description'?3000:1024))
@@ -108,15 +129,28 @@ const pos=old.images.indexOf(k)
 if(pos!==-1){a.images.push(k);a.sizes.push(old.sizes[pos]);continue}
 const key=crypto.randomUUID();let size=0
 for(const suffix of ['','-sm']){
+if(split){
+const name=k+suffix,n=b.parts[name]
+check(Number.isInteger(n)&&n>0&&n<=6000000,'Invalid size')
+const parts=await all('SELECT offset_bytes AS off,length(content) AS len FROM upload_parts WHERE scope=? AND name=? ORDER BY offset_bytes',scope,name)
+check(parts.length===Math.ceil(n/65536)&&parts.every((r,j)=>r.off===65536*j&&r.len===Math.min(65536,n-r.off)),'Incomplete image. Retry.',409)
+pending.push(q('INSERT INTO media SELECT ?,offset_bytes,content FROM upload_parts WHERE scope=? AND name=?',key+suffix,scope,name))
+size+=n;continue
+}
 const f=form.get(k+suffix);check(f&&f.size<=6e6,'Image too large')
 const buf=await f.arrayBuffer();check(new TextDecoder().decode(buf.slice(8,12))==='WEBP','Invalid image')
 await bucket.put(key+suffix,buf);created.push(key+suffix);size+=f.size}
 a.images.push(key);a.sizes.push(size)}
 const body=JSON.stringify(a)
 let saved=id
-if(id){const result=await q('UPDATE posts SET body=?,expires=? WHERE id=? AND body=?',body,expires,id,row.body).run();check(result.meta.changes,'Refresh and retry',409)}
+if(split&&!id){
+const result=await env.DB.batch([...pending,q('INSERT INTO posts(author,created,expires,body) VALUES(?,?,?,?)',email,now,expires,body),q("INSERT INTO upload_parts VALUES(?,'done',0,last_insert_rowid(),?)",scope,now),q("INSERT INTO members(email,access,total) VALUES(?,'active',1) ON CONFLICT(email) DO UPDATE SET total=total+1",email),q("DELETE FROM upload_parts WHERE scope=? AND name!='done'",scope)])
+saved=result[pending.length].meta.last_row_id
+}else if(id){if(split&&pending.length){await env.DB.batch(pending);created.push(...keys(a).filter(k=>!keys(old).includes(k)))}
+const result=await q('UPDATE posts SET body=?,expires=? WHERE id=? AND body=?',body,expires,id,row.body).run();check(result.meta.changes,'Refresh and retry',409)}
 else{const results=await env.DB.batch([q('INSERT INTO posts(author,created,expires,body) VALUES(?,?,?,?)',email,Date.now(),expires,body),q("INSERT INTO members(email,access,total) VALUES(?,'active',1) ON CONFLICT(email) DO UPDATE SET total=total+1",email)]);saved=results[0].meta.last_row_id}
 created.length=0
+if(split&&id)await q("DELETE FROM upload_parts WHERE scope=?",scope).run()
 const removed=keys(old).filter(x=>!keys(a).includes(x));if(removed.length)await bucket.delete(removed)
 return json({id:saved})
 }catch(e){if(created.length)await bucket.delete(created);throw e}
