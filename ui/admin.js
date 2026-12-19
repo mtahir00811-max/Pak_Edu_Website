@@ -16,12 +16,12 @@ function message(s){msg.textContent=s;scrollTo(0,0)}
 window.onunhandledrejection=e=>message(e.reason.message)
 async function load(which='posts',note=''){
 try{state=await api('admin')}catch(e){area.textContent='';message(e.message);return}
-view=which;message(note);tabs.innerHTML=['posts','new',...(state.owner?['team','settings']:[])].map((k,i)=>'<button class="'+(view===k?'active':'')+'" onclick="load(\''+k+'\')">'+[state.owner?'Admissions':'My admissions','+ Add admission','Admins','Settings'][i]+'</button>').join('')
+view=which;message(note);tabs.innerHTML=['posts','new',...(state.owner?['team','settings']:[])].map((k,i)=>'<button class="'+(view===k?'active':'')+'" onclick="load(\''+k+'\')">'+[state.owner?'Admissions':'My admissions','+ Add admission · U2','Admins','Settings'][i]+'</button>').join('')
 if(view==='new')return edit()
 if(view==='team')return team()
 if(view==='settings')return settings()
 const mb=state.bytes/1e6
-area.innerHTML=(state.owner?'<div class=cards><section>Active admins<b>'+ (state.members.filter(a=>a.access==='active'&&a.email!==state.email).length+1)+'</b></section><section>My lifetime uploads<b>'+(state.members.find(a=>a.email===state.email)?.total||0)+'</b></section><section>Image storage<b>'+mb.toFixed(2)+' MB</b><progress max=500 value="'+mb+'"></progress><small>'+(mb>=400?'Storage warning · ':'')+Math.max(0,500-mb).toFixed(1)+' MB left in 500 MB image budget</small></section></div>':'')+'<div class=line><h1>'+(state.owner?'All admissions':'My admissions')+'</h1><button class=primary onclick="edit()">+ Add admission</button></div><input id=find placeholder="Search by university" type=search oninput="rows()"><div id=results></div>';rows()}
+area.innerHTML=(state.owner?'<div class=cards><section>Active admins<b>'+ (state.members.filter(a=>a.access==='active'&&a.email!==state.email).length+1)+'</b></section><section>My lifetime uploads<b>'+(state.members.find(a=>a.email===state.email)?.total||0)+'</b></section><section>Image storage<b>'+mb.toFixed(2)+' MB</b><progress max=500 value="'+mb+'"></progress><small>'+(mb>=400?'Storage warning · ':'')+Math.max(0,500-mb).toFixed(1)+' MB left in 500 MB image budget</small></section></div>':'')+'<div class=line><h1>'+(state.owner?'All admissions':'My admissions')+'</h1><button class=primary onclick="edit()">+ Add admission · U2</button></div><input id=find placeholder="Search by university" type=search oninput="rows()"><div id=results></div>';rows()}
 function rows(){
 results.innerHTML=state.entries.filter(a=>a.n.toLowerCase().includes($('find').value.toLowerCase())).map(a=>`<article><img alt="" src="/media/${a.images[0]}-sm"><div><b>${esc(a.n)}</b><br>${a.expires<Math.floor((Date.now()+18e6)/864e5)?'Closed · ':''}${date(a)}${state.owner?'<br><small>'+esc(a.author)+' · '+new Date(a.created).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})+' PKT</small>':''}</div><a href="/#admission-${a.id}">View</a><button onclick="caption(${a.id})">Copy caption</button><button onclick="edit(${a.id})">Edit</button>${state.owner?'<button class=danger onclick="removePost('+a.id+')">Delete</button>':''}</article>`).join('')||'<section>No admissions found. Use Add admission to publish a notice.</section>'}
 async function caption(id){const a=state.entries.find(x=>x.id===id),text=[a.n,a.p,'Last date: '+date(a),location.origin+'/#admission-'+id,state.settings.channel||channel].filter(Boolean).join('\n');try{await navigator.clipboard.writeText(text);message('Caption copied.')}catch{prompt('Copy caption',text)}}
@@ -66,9 +66,41 @@ files.push({src:URL.createObjectURL(full),full,sm,key:crypto.randomUUID()});draw
 function review(){let a=values();preview.innerHTML='<h2>'+esc(a.n)+'</h2>'+esc(a.unknown?'Last Date Not Announced':a.date)+'\n'+esc([a.c,a.p,a.description,a.link].filter(Boolean).join('\n'))+files.map(f=>'<img src="'+f.src+'">').join('');modal.showModal()}
 async function save(e){
 e.preventDefault();if(!files.length)return message('Please add an advertisement image.')
-let fd=new FormData();fd.set('data',JSON.stringify({...values(),order:files.map(x=>x.key)}));for(const f of files)if(f.full){fd.set(f.key,f.full);fd.set(f.key+'-sm',f.sm)}
-publish.disabled=true;publish.textContent='Saving…'
-try{await api('save'+(editing?'?id='+editing:''),fd);localStorage.removeItem(draftKey);await load('posts','Saved to the website.')}catch(err){publish.disabled=false;publish.textContent='Retry';message(err.message)}}
+const btn=publish, draft=draftKey, target=editing, list=files.slice()
+if(btn.disabled)return
+btn.disabled=true
+const data={...values(),order:list.map(x=>x.key),parts:{}}
+const signature=JSON.stringify([target,data])
+if(save.signature!==signature){save.signature=signature;save.uid=crypto.randomUUID()}
+const uid=save.uid
+let stage='Starting'
+async function send(route,obj){
+let res
+try{res=await fetch('/api/'+route,{method:'POST',headers:{'X-Portal':'1','X-Admin-Session':session,'Content-Type':'application/json'},body:JSON.stringify(obj),redirect:'error'})}
+catch{throw Error('Network interrupted. Check Admissions before retrying.')}
+const result=await res.json().catch(()=>null)
+if(!res.ok||!result)throw Error('HTTP '+res.status+' · '+(result?.error||'Unexpected response'))
+return result}
+try{
+message('Starting secure upload…')
+const total=list.reduce((n,f)=>n+(f.full?Math.ceil(f.full.size/65536)+Math.ceil(f.sm.size/65536):0),0)
+let count=0
+for(const f of list)if(f.full)for(const suffix of ['','-sm']){
+const blob=suffix?f.sm:f.full,key=f.key+suffix
+data.parts[key]=blob.size
+for(let i=0;i<blob.size;i+=65536){
+stage='Upload '+(++count)+'/'+total
+btn.textContent=stage;message(stage)
+const bytes=new Uint8Array(await blob.slice(i,i+65536).arrayBuffer())
+let str=''
+for(let j=0;j<bytes.length;j+=8192)str+=String.fromCharCode(...bytes.subarray(j,j+8192))
+await send('upload-part',{uid,key,i,content:btoa(str)})
+}}
+stage='Publishing';btn.textContent=stage;message(stage)
+await send('publish'+(target?'?id='+target:''),{uid,data})
+save.signature=null
+localStorage.removeItem(draft);await load('posts','Saved to the website.')
+}catch(err){btn.disabled=false;btn.textContent='Retry';message('U2 · '+stage+' · '+err.message)}}
 let session='',expiry
 function lock(){
 session='';clearTimeout(expiry);state=null;files=[];tabs.innerHTML='';modal.close();preview.innerHTML='';logout.hidden=true;area.innerHTML='';message('');login()}
