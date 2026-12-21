@@ -1,3 +1,5 @@
+const defaultSupport='muhammadtahirshahi811@gmail.com'
+const validSupport=v=>typeof v==='string'&&v.length<=180&&/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-zA-Z]{2,}$/.test(v)
 const day=()=>Math.floor((Date.now()+18000000)/86400000)
 const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'private,no-store'}})
 function check(b,m='Invalid input',s=400){if(!b)throw Object.assign(new Error(m),{codeHTTP:s})}
@@ -16,6 +18,9 @@ if(p.startsWith('/media/')){
 const key=p.slice(7);check(/^[a-f0-9-]{36}(-sm)?$/.test(key),'Missing',404)
 const f=await bucket.get(key);if(!f)return json({},404)
 return new Response(f.body,{headers:{'Content-Type':'image/webp','X-Content-Type-Options':'nosniff','Cache-Control':'private,max-age=3600'}})}
+if(p==='/privacy.html'&&assets[p]){
+const support=JSON.parse((await q('SELECT body FROM settings WHERE id=1').first())?.body||'{}').support
+return new Response(assets[p].replaceAll(defaultSupport,validSupport(support)?support:defaultSupport),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}})}
 if(!p.startsWith('/api/')){
 const file=p==='/'?'/index.html':p==='/admin'||p==='/admin/'?'/admin.html':p
 if(!Object.hasOwn(assets,file))return new Response('Not found',{status:404})
@@ -57,11 +62,38 @@ return json({token})}
 const secret=req.headers.get('X-Admin-Session')
 const account=secret&&await q('SELECT email FROM credentials WHERE token_hash=? AND expires_at>?',await digest(secret),now).first()
 const email=account?.email||'',owner=email===primary,admin=!!email&&await allowed(email)
+if(p==='/api/apk-count'){
+  check(owner&&!post,'Owner only',403)
+  const repo=url.searchParams.get('repo')||'mtahir00811-max/PakEdu-App'
+  check(/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}$/.test(repo),'Enter a valid GitHub owner/repository.')
+  const files=[]
+  try{
+    for(let page=1;page<=10;page++){
+      const res=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=100&page='+page,{
+        headers:{'User-Agent':'PakEdu-Release-Stats','Accept':'application/vnd.github+json'},
+        redirect:'error',signal:AbortSignal.timeout(9000)})
+      if(res.status===404)return json({error:'Repository not found. Check its name and public visibility.'},404)
+      if(res.status===403||res.status===429)return json({error:'GitHub temporarily limited requests. Try again later.'},429)
+      if(!res.ok)throw Error()
+      for(const release of await res.json()){
+        if(release.draft)continue
+        for(const file of release.assets){
+          if(file.state!=='uploaded'||!/[.]apk$/i.test(file.name))continue
+          if(!Number.isSafeInteger(file.download_count)||file.download_count<0)throw Error()
+          files.push({tag:release.tag_name,name:file.name,count:file.download_count})
+        }
+      }
+      if(!(res.headers.get('link')||'').includes('rel="next"'))return json({files,total:files.reduce((n,f)=>n+f.count,0)})
+    }
+  }catch{}
+  return json({error:'Could not load complete GitHub totals. Try again later.'},502)
+}
 if(post&&p==='/api/logout'){
 if(account)await q('UPDATE credentials SET token_hash=NULL,expires_at=0 WHERE token_hash=?',await digest(secret)).run()
 return json({ok:true})}
 
 const settings=JSON.parse((await q('SELECT body FROM settings WHERE id=1').first())?.body||'{}')
+if(!validSupport(settings.support))settings.support=defaultSupport
 if(p==='/api/list'||p==='/api/admin'){
 const manage=p==='/api/admin';check(!manage||admin,'Sign in with your authorised admin account.',403)
 const expired=await all('SELECT * FROM posts WHERE expires<? LIMIT 20',day()-7)
@@ -85,7 +117,7 @@ if(b.access==='active'&&!await q('SELECT email FROM credentials WHERE email=?',e
 const key=crypto.randomUUID()+crypto.randomUUID()
 await q('INSERT INTO invites VALUES(?,?,?)',e,await digest(key),now+86400000).run()
 return json({invite:key})}}
-else{check(/^https:\/\/whatsapp\.com\/channel\/[a-zA-Z0-9]+$/.test(b.channel)&&/^\d{7,15}$|^$/.test(b.phone));await q('INSERT OR REPLACE INTO settings VALUES(1,?)',JSON.stringify({phone:b.phone,channel:b.channel})).run()}
+else{check(/^https:\/\/whatsapp\.com\/channel\/[a-zA-Z0-9]+$/.test(b.channel)&&/^\d{7,15}$|^$/.test(b.phone));const support=b.support??settings.support;check(validSupport(support),'Check the support email');await q('INSERT OR REPLACE INTO settings VALUES(1,?)',JSON.stringify({support,phone:b.phone,channel:b.channel})).run()}
 return json({ok:true})}
 const split=p==='/api/publish'
 let uid,scope,payload
