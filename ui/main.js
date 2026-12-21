@@ -1,3 +1,58 @@
+const feedStyle=document.createElement('style')
+feedStyle.textContent=`
+.feed{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;align-items:start;margin:4px auto 22px;max-width:1020px}
+.feed .noticeCard{min-width:0;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--paper);box-shadow:0 5px 18px #1026400a}
+.feed .heading{display:block;width:100%;text-align:left;padding:16px;overflow-wrap:anywhere;border-radius:0}
+.heading strong{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:18px;line-height:1.3;letter-spacing:-.35px}
+.heading small,.heading .when{display:flex;margin-top:8px;gap:6px;align-items:center;flex-wrap:wrap}
+.heading .when{font-size:13px;color:var(--sub)}
+.when svg{width:16px;color:var(--blue)}
+.gallery{position:relative;background:white;border-block:1px solid var(--line)}
+.slides{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;aspect-ratio:4/5}
+.slides::-webkit-scrollbar{display:none}
+.slides button{flex:0 0 100%;height:100%;padding:0;border-radius:0;scroll-snap-align:start;cursor:zoom-in;background:white;min-width:0}
+.slides img{width:100%;height:100%;object-fit:contain;color:#153250}
+.gallery .switch{position:absolute;top:48%;width:36px;height:36px;border-radius:50%;background:#102640db;color:white;padding:6px}
+.prev{left:6px}.next{right:6px}
+.gallery .switch:disabled{display:none}
+.feed .actions{display:grid;grid-template-columns:1.18fr 1fr 1fr;gap:4px;margin:0;padding:8px}
+.feed .actions>*{font-size:14px;min-height:42px;gap:6px;padding:6px 2px}
+.feed .actions svg{width:18px;height:18px}
+.feed .actions .primary{background:#10483f;color:white}
+.feed .actions .primary:hover{background:#176957}
+.feed .counter{position:absolute;right:9px;top:9px;pointer-events:none;background:#102640e6;color:white;padding:5px 9px;border-radius:20px;font-size:12px}
+.feed:has(>:only-child){grid-template-columns:minmax(0,530px);justify-content:center}
+@media(max-width:800px){.feed{grid-template-columns:minmax(0,1fr);max-width:550px;gap:16px}.heading strong{font-size:17px}}
+@media(max-width:400px){.feed .actions>*{font-size:12px;gap:4px}.feed .actions{padding:6px 4px}.feed .heading{padding:12px}}
+`
+document.head.append(feedStyle)
+function movePic(btn,dir){
+ const strip=btn.parentElement.querySelector('.slides')
+ strip.scrollBy({left:dir*strip.clientWidth,behavior:'smooth'})
+}
+function countPics(strip){
+ const n=Math.round(strip.scrollLeft/strip.clientWidth)+1,total=strip.childElementCount
+ if(total<2)return
+ const g=strip.parentElement
+ g.querySelector('.counter').textContent=n+' / '+total
+ g.querySelector('.prev').disabled=n<=1
+ g.querySelector('.next').disabled=n>=total
+}
+function noticeCard(a){
+ const title=a.n.replace(/^\*+\s*/,'')
+ const canApply=a.expires>=day(Date.now())&&/^https:\/\//i.test(a.link||'')
+ const liked=saved.includes(a.id),count=a.images.length
+ const info=[a.c,a.p].filter(Boolean).join(' · ')
+ return `<article class="noticeCard">
+ <button class="heading" onclick="openPost(${a.id})"><strong>${title}${icon('M9 5L16 12L9 19')}</strong>
+ ${info?'<small>'+info+'</small>':''}
+ <span class="when">${cal} Last date: ${fmt(a)} ${badge(a)}</span></button>
+ <div class="gallery"><div class="slides" onscroll="countPics(this)">${a.images.map((id,i)=>`<button aria-label="Zoom advertisement ${i+1}" onclick="showPic(this.firstElementChild)"><img loading="lazy" decoding="async" alt="Advertisement ${i+1}" src="/media/${encodeURIComponent(id)}"></button>`).join('')}</div>
+ ${count>1?`<span class="counter">1 / ${count}</span><button class="switch prev" aria-label="Previous image" disabled onclick="movePic(this,-1)">${icon('M15 5L8 12L15 19')}</button><button class="switch next" aria-label="Next image" onclick="movePic(this,1)">${icon('M9 5L16 12L9 19')}</button>`:''}</div>
+ <div class="actions"><button class="${liked?'saved':''}" aria-pressed="${liked}" onclick="toggle(${a.id})">${heart}${liked?'Saved':'Favourite'}</button>
+ <button onclick="share(this,${a.id})">${icon('M12 16V3M7 8L12 3L17 8M4 13V21H20V13')}Share</button>
+ ${canApply?`<a class="primary" href="${a.link}" target="_blank" rel="noopener noreferrer">Apply ${icon('M6 18L18 6M6 6H18V18')}</a>`:`<button class="primary" onclick="openPost(${a.id})">Details</button>`}</div></article>`
+}
 const nameSite='PakEdu',channel='https://whatsapp.com/channel/0029Vb9T29L1t90ZUfJIS62a'
 const icon=p=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+p+'"/></svg>'
 const heart=icon('M12 21 3 12C-3 4 7 0 12 7 17 0 27 4 21 12Z'),cal=icon('M3 5H21V21H3ZM3 10H21M7 3V7M17 3V7')
@@ -39,7 +94,9 @@ function fav(a){return '<button class="heart '+(saved.includes(a.id)?'saved':'')
 function toggle(id){saved=saved.includes(id)?saved.filter(x=>x!==id):saved.concat(id);localStorage.liveSaved=JSON.stringify(saved);render()}
 function back(){if(history.state?.from)history.back();else location.hash='home'}
 function openPost(id){history.pushState({from:route()},'','#admission-'+id);render();scrollTo(0,0)}
-async function share(btn){try{if(navigator.share)await navigator.share({title:nameSite,url:location.href});else{await navigator.clipboard.writeText(location.href);btn.textContent='Link copied'}}catch(e){if(e.name!=='AbortError')prompt('Copy admission link',location.href)}}
+async function share(btn,id){
+const url=id?location.origin+'/#admission-'+id:location.href
+try{if(navigator.share)await navigator.share({title:nameSite,url});else{await navigator.clipboard.writeText(url);const old=btn.innerHTML;btn.textContent='Copied';setTimeout(()=>btn.innerHTML=old,1800)}}catch(e){if(e.name!=='AbortError')prompt('Copy admission link',url)}}
 function showPic(img){large.src=img.src;large.className='';zoom.showModal()}
 function render(){
 const r=route(),today=day(Date.now()),arr=data.filter(a=>a.expires+7>=today),isList=Object.hasOwn(pages,r)
@@ -58,7 +115,7 @@ chips.innerHTML=r==='closed'?'':[-1,0,3,7,15].map(x=>'<button class="'+(filter==
 let items=arr.filter(a=>(r==='closed'?a.expires<today:r==='favourites'?saved.includes(a.id):a.expires>=today)&&a.n.toLowerCase().includes(query.value.trim().toLowerCase())&&(r==='closed'||filter<0||a.end&&a.end>=today&&a.end<=today+filter))
 let s=sort.selectedIndex
 items.sort((a,b)=>s===0?b.id-a.id:s===3?a.n.localeCompare(b.n):!a.end?1:!b.end?-1:(a.end-b.end)*(s===1?1:-1))
-list.innerHTML=items.slice(0,limit).map(a=>`<article class=row onclick="openPost(${a.id})"><img class=thumb src="/media/${a.images[0]}-sm" alt=""><div class=name>${badge(a)}<button>${a.n}</button><small>${[a.c,a.p].filter(Boolean).join(' · ')}</small></div><div class=date><small>Last date to apply</small><b>${cal} ${fmt(a)}</b></div><button class=outline>View Details</button>${fav(a)}</article>`).join('')+(items.length>limit?'<button style="margin:auto" class=outline onclick="limit+=6;render()">Load more admissions</button>':'')
+list.innerHTML='<div class="feed">'+items.slice(0,limit).map(noticeCard).join('')+'</div>'+(items.length>limit?'<button style="margin:auto" class=outline onclick="limit+=6;render()">Load more admissions</button>':'')
 if(!items.length)list.innerHTML='<section class=panel>'+(r==='favourites'&&!saved.length?'Tap the heart on an admission to save it here.':'No matching admissions.')+'<button class=outline onclick="resetList();location.hash=\'home\';render()">View all open admissions</button></section>'
 }
 function resetList(){query.value='';filter=-1;limit=6;sort.selectedIndex=0}
