@@ -21,7 +21,41 @@ if(view==='new')return edit()
 if(view==='team')return team()
 if(view==='settings')return settings()
 const mb=state.bytes/1e6
-area.innerHTML=(state.owner?'<div class=cards><section>Active admins<b>'+ (state.members.filter(a=>a.access==='active'&&a.email!==state.email).length+1)+'</b></section><section>My lifetime uploads<b>'+(state.members.find(a=>a.email===state.email)?.total||0)+'</b></section><section>Image storage<b>'+mb.toFixed(2)+' MB</b><progress max=500 value="'+mb+'"></progress><small>'+(mb>=400?'Storage warning · ':'')+Math.max(0,500-mb).toFixed(1)+' MB left in 500 MB image budget</small></section></div>':'')+'<div class=line><h1>'+(state.owner?'All admissions':'My admissions')+'</h1><button class=primary onclick="edit()">+ Add admission · U2</button></div><input id=find placeholder="Search by university" type=search oninput="rows()"><div id=results></div>';rows()}
+area.innerHTML=(state.owner?'<div class=cards><section>Active admins<b>'+ (state.members.filter(a=>a.access==='active'&&a.email!==state.email).length+1)+'</b></section><section>My lifetime uploads<b>'+(state.members.find(a=>a.email===state.email)?.total||0)+'</b></section><section>Image storage<b>'+mb.toFixed(2)+' MB</b><progress max=500 value="'+mb+'"></progress><small>'+(mb>=400?'Storage warning · ':'')+Math.max(0,500-mb).toFixed(1)+' MB left in 500 MB image budget</small></section></div>':'')+'<div class=line><h1>'+(state.owner?'All admissions':'My admissions')+'</h1><button class=primary onclick="edit()">+ Add admission · U2</button></div><input id=find placeholder="Search by university" type=search oninput="rows()"><div id=results></div>';rows();if(state.owner)apkPanel()}
+function apkPanel(){
+ const box=document.createElement('section')
+ box.style.overflowWrap='anywhere'
+ box.innerHTML=`<div class=line><h2>APK downloads</h2><button type=button id=apkReload>Refresh</button></div>
+ <div aria-live=polite id=apkData></div>
+ <small>GitHub release downloads, including repeat downloads. This does not measure installs or unique users.</small>
+ <details><summary id=repoCaption></summary><form id=repoForm><label>Public GitHub repository (owner/name)<input required id=repoField maxlength=160></label><button type=submit>Use on this device</button></form></details>`
+ area.querySelector('.cards').after(box)
+ const field=box.querySelector('#repoField'),button=box.querySelector('#apkReload'),out=box.querySelector('#apkData')
+ let repo=localStorage.pakEduApkRepo||'mtahir00811-max/PakEdu-App'
+ field.value=repo
+ async function refreshCount(){
+   if(button.disabled)return
+   button.disabled=true
+   box.querySelector('#repoCaption').textContent='Repository · '+repo
+   out.textContent='Checking GitHub…'
+   try{
+     const r=await api('apk-count?repo='+encodeURIComponent(repo))
+     if(!r.files.length){out.textContent='No APK found. Attach an APK to a public GitHub Release and publish it.';return}
+     out.innerHTML='<strong style="display:block;font-size:32px;color:#10483f">'+r.total.toLocaleString('en-US')+'</strong><details><summary>Downloads by file</summary>'+r.files.map(f=>'<div class=line><span>'+esc(f.tag)+' · '+esc(f.name)+'</span><b>'+f.count.toLocaleString('en-US')+'</b></div>').join('')+'</details>'
+   }catch(err){out.textContent=err.message}
+   finally{button.disabled=false}
+ }
+ button.onclick=refreshCount
+ box.querySelector('form').onsubmit=e=>{
+   e.preventDefault()
+   if(button.disabled)return
+   repo=field.value.trim().replace(/^https:\/\/github\.com\//i,'').replace(/\/$/,'')
+   localStorage.pakEduApkRepo=repo
+   refreshCount()
+ }
+ refreshCount()
+}
+
 function rows(){
 results.innerHTML=state.entries.filter(a=>a.n.toLowerCase().includes($('find').value.toLowerCase())).map(a=>`<article><img alt="" src="/media/${a.images[0]}-sm"><div><b>${esc(a.n)}</b><br>${a.expires<Math.floor((Date.now()+18e6)/864e5)?'Closed · ':''}${date(a)}${state.owner?'<br><small>'+esc(a.author)+' · '+new Date(a.created).toLocaleString('en-PK',{timeZone:'Asia/Karachi'})+' PKT</small>':''}</div><a href="/#admission-${a.id}">View</a><button onclick="caption(${a.id})">Copy caption</button><button onclick="edit(${a.id})">Edit</button>${state.owner?'<button class=danger onclick="removePost('+a.id+')">Delete</button>':''}</article>`).join('')||'<section>No admissions found. Use Add admission to publish a notice.</section>'}
 async function caption(id){const a=state.entries.find(x=>x.id===id),text=[a.n,a.p,'Last date: '+date(a),location.origin+'/#admission-'+id,state.settings.channel||channel].filter(Boolean).join('\n');try{await navigator.clipboard.writeText(text);message('Caption copied.')}catch{prompt('Copy caption',text)}}
@@ -31,7 +65,7 @@ function team(){
 area.innerHTML='<h1>Manage admins</h1><section><form id=invite><label>Admin account email<input type=email required id=mail></label><p>Enter an email to generate a private setup link.</p><button class=primary>Add admin</button></form></section>'+state.members.map((a,i)=>'<article><div>'+esc(a.email)+'<br><small>'+a.total+' lifetime uploads · '+(a.email===state.email?'Super Admin':a.access)+'</small></div>'+(a.email===state.email?'':['active','disabled','removed'].map((k,j)=>a.access===k?'':'<button onclick="change('+i+','+j+')">'+['Enable','Disable','Remove'][j]+'</button>').join(''))+'</article>').join('')
 invite.onsubmit=async e=>{e.preventDefault();await member({email:mail.value,access:'active'});load('team','Admin added.')}}
 async function change(i,j){if(j===2&&!confirm('Remove admin access? Existing posts and counts will remain.'))return;await member({email:state.members[i].email,access:['active','disabled','removed'][j]});load('team')}
-function settings(){area.innerHTML='<section><h2>WhatsApp settings</h2><form id=options><label>Channel URL<input id=chan type=url required></label><label>Contact number with country code (digits only)<input id=phone inputmode=numeric pattern="[0-9]{7,15}" placeholder="923001234567"></label><button class=primary>Save settings</button></form></section>';chan.value=state.settings.channel||channel;phone.value=state.settings.phone||'';options.onsubmit=async e=>{e.preventDefault();await api('settings',{phone:phone.value,channel:chan.value});load('settings','Settings saved.')}}
+function settings(){area.innerHTML='<section><h2>Contact settings</h2><form id=options><label>Public support email<input id=supportEmail type=email required maxlength=180></label><label>Channel URL<input id=chan type=url required></label><label>Contact number with country code (digits only)<input id=phone inputmode=numeric pattern="[0-9]{7,15}" placeholder="923001234567"></label><button class=primary>Save settings</button></form></section>';supportEmail.value=state.settings.support||"muhammadtahirshahi811@gmail.com";chan.value=state.settings.channel||channel;phone.value=state.settings.phone||'';options.onsubmit=async e=>{e.preventDefault();await api('settings',{support:supportEmail.value.trim(),phone:phone.value,channel:chan.value});load('settings','Settings saved.')}}
 const fields={c:'City',province:'Province or region',type:'Public / Private',level:'Degree level',session:'Session',p:'Programmes',official:'University website (HTTPS)'}
 function edit(id){
 editing=id;draftKey='draft-'+state.email+'-'+(id||'new')
