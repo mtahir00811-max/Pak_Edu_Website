@@ -15,7 +15,7 @@ feedStyle.textContent=`
 .gallery .switch{position:absolute;top:48%;width:36px;height:36px;border-radius:50%;background:#102640db;color:white;padding:6px}
 .prev{left:6px}.next{right:6px}
 .gallery .switch:disabled{display:none}
-.feed .actions{display:grid;grid-template-columns:1.18fr 1fr 1fr;gap:4px;margin:0;padding:8px}
+.feed .actions{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0;padding:8px}
 .feed .actions>*{font-size:14px;min-height:42px;gap:6px;padding:6px 2px}
 .feed .actions svg{width:18px;height:18px}
 .feed .actions .primary{background:#10483f;color:white}
@@ -38,6 +38,7 @@ function countPics(strip){
  g.querySelector('.prev').disabled=n<=1
  g.querySelector('.next').disabled=n>=total
 }
+function linked(s){return (s||'').replace(/(?:https?:\/\/|www\.)[^\s<>"']+/gi,t=>'<a target="_blank" rel="noopener noreferrer" href="'+(/^www\./i.test(t)?'https://':'')+t+'">'+t+'</a>')}
 function noticeCard(a){
  const title=a.n.replace(/^\*+\s*/,'')
  const canApply=a.expires>=day(Date.now())&&/^https:\/\//i.test(a.link||'')
@@ -47,11 +48,12 @@ function noticeCard(a){
  <button class="heading" onclick="openPost(${a.id})"><strong>${title}${icon('M9 5L16 12L9 19')}</strong>
  ${info?'<small>'+info+'</small>':''}
  <span class="when">${cal} Last date: ${fmt(a)} ${badge(a)}</span></button>
- <div class="gallery"><div class="slides" onscroll="countPics(this)">${a.images.map((id,i)=>`<button aria-label="Zoom advertisement ${i+1}" onclick="showPic(this.firstElementChild)"><img loading="lazy" decoding="async" alt="Advertisement ${i+1}" src="/media/${encodeURIComponent(id)}"></button>`).join('')}</div>
+ ${a.kind==='intern'&&a.description?'<div style="padding:0 16px 14px;white-space:pre-wrap;overflow-wrap:anywhere">'+linked(a.description)+'</div>':''}
+ <div class="gallery" ${count?'':'hidden'}><div class="slides" onscroll="countPics(this)">${a.images.map((id,i)=>`<button aria-label="Zoom advertisement ${i+1}" onclick="showPic(this.firstElementChild)"><img loading="lazy" decoding="async" alt="Advertisement ${i+1}" src="/media/${encodeURIComponent(id)}"></button>`).join('')}</div>
  ${count>1?`<span class="counter">1 / ${count}</span><button class="switch prev" aria-label="Previous image" disabled onclick="movePic(this,-1)">${icon('M15 5L8 12L15 19')}</button><button class="switch next" aria-label="Next image" onclick="movePic(this,1)">${icon('M9 5L16 12L9 19')}</button>`:''}</div>
  <div class="actions"><button class="${liked?'saved':''}" aria-pressed="${liked}" onclick="toggle(${a.id})">${heart}${liked?'Saved':'Favourite'}</button>
  <button onclick="share(this,${a.id})">${icon('M12 16V3M7 8L12 3L17 8M4 13V21H20V13')}Share</button>
- ${canApply?`<a class="primary" href="${a.link}" target="_blank" rel="noopener noreferrer">Apply ${icon('M6 18L18 6M6 6H18V18')}</a>`:`<button class="primary" onclick="openPost(${a.id})">Details</button>`}</div></article>`
+ <button onclick="openPost(${a.id})">Details</button>${canApply?`<a class="primary" href="${a.link}" target="_blank" rel="noopener noreferrer">Apply ↗</a>`:''}</div></article>`
 }
 const nameSite='PakEdu',channel='https://whatsapp.com/channel/0029Vb9T29L1t90ZUfJIS62a'
 const icon=p=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+p+'"/></svg>'
@@ -79,7 +81,7 @@ let data=[]
 const day=t=>Math.floor((t+18000000)/86400000)
 const escapeText=v=>v.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
 const fmt=a=>a.end===null?'Last Date Not Announced':new Date(a.end*86400000).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})
-const pages={home:'Open Admissions',favourites:'Favourites',closed:'Closed Admissions'}
+const pages={home:'Open Admissions',intern:'Internships',favourites:'Favourites',closed:'Closed'}
 const info={About:'Explore university admission notices across Pakistan. Search by university, compare deadlines and save favourites on this browser.',Contact:'Direct WhatsApp chat is not configured yet. Follow the channel for admission updates.',Privacy:'This website saves your favourites and theme in this browser. Clearing site data removes them. External websites have their own privacy policies.',Disclaimer:'This independent service is not affiliated with any university or government organization. Verify deadlines and requirements on the official university website before applying. All notices in this preview are illustrative.'}
 let saved=JSON.parse(localStorage.liveSaved||'[]'),filter=-1,limit=6
 const go=(id,label)=>'<a href="#'+id+'">'+label+'</a>'
@@ -93,7 +95,7 @@ return (a.isNew?'<span class="badge new">NEW</span> ':'')+(a.e?'<span class="bad
 function fav(a){return '<button class="heart '+(saved.includes(a.id)?'saved':'')+'" aria-label="Favourite '+a.n+'" aria-pressed="'+saved.includes(a.id)+'" onclick="event.stopPropagation();toggle('+a.id+')">'+heart+'</button>'}
 function toggle(id){saved=saved.includes(id)?saved.filter(x=>x!==id):saved.concat(id);localStorage.liveSaved=JSON.stringify(saved);render()}
 function back(){if(history.state?.from)history.back();else location.hash='home'}
-function openPost(id){history.pushState({from:route()},'','#admission-'+id);render();scrollTo(0,0)}
+function openPost(id){fetch('/api/view',{method:'POST',headers:{'Content-Type':'application/json','X-Portal':'1'},body:JSON.stringify({id})}).catch(()=>{});history.pushState({from:route()},'','#admission-'+id);render();scrollTo(0,0)}
 async function share(btn,id){
 const url=id?location.origin+'/#admission-'+id:location.href
 try{if(navigator.share)await navigator.share({title:nameSite,url});else{await navigator.clipboard.writeText(url);const old=btn.innerHTML;btn.textContent='Copied';setTimeout(()=>btn.innerHTML=old,1800)}}catch(e){if(e.name!=='AbortError')prompt('Copy admission link',url)}}
@@ -101,22 +103,23 @@ function showPic(img){large.src=img.src;large.className='';zoom.showModal()}
 function render(){
 const r=route(),today=day(Date.now()),arr=data.filter(a=>a.expires+7>=today),isList=Object.hasOwn(pages,r)
 saved=saved.filter(id=>arr.some(a=>a.id===id));localStorage.liveSaved=JSON.stringify(saved)
-nav.innerHTML=Object.keys(pages).map(k=>'<a class="'+(r===k?'active':'')+'" href="#'+k+'">'+(k==='home'?'Home':k==='closed'?'Closed':pages[k])+'</a>').join('')+go('Contact','Contact')
+nav.innerHTML=Object.keys(pages).map(k=>'<a class="'+(r===k?'active':'')+'" href="#'+k+'">'+(k==='home'?'Admissions':k==='closed'?'Closed':pages[k])+'</a>').join('')+go('Contact','Contact')
 hero.hidden=tools.hidden=!isList;document.title=nameSite+' | '+(isList?pages[r]:'Admissions')
 if(!isList){
 let a=arr.find(x=>r==='admission-'+x.id)
-list.innerHTML='<button onclick="back()">Back to admissions</button>'
+list.innerHTML='<button onclick="back()">Back</button>'
 if(!a){list.innerHTML+=Object.hasOwn(info,r)?'<article class=panel><h2>'+r+'</h2><p>'+info[r]+'</p>'+(r==='Contact'&&contact?'<a class=wa href="https://wa.me/'+contact+'">Message us on WhatsApp</a>':join.outerHTML.replace('id="join"',''))+'</article>':'<article class=panel><h2>Admission No Longer Available</h2>'+go('home','View Latest Admissions')+'</article>';return}
 const closed=a.expires<today
-list.innerHTML+=`<div class="detail"><article class=panel><b>Advertisement · Tap to zoom</b>${(a.images).map((src,i)=>'<img class=poster onclick="showPic(this)" src="/media/'+src+'" alt="Advertisement '+(i+1)+'">').join('')}</article><div><section class=panel>${badge(a)}<h2 style="margin-top:16px">${a.n}</h2><p>${[a.c,a.p].filter(Boolean).join(' · ')}</p><p>${[a.province,a.level,a.type,a.session].filter(Boolean).join(' · ')}</p><p style='white-space:pre-wrap'>${a.description}</p>${a.official?'<a href="'+a.official+'" target=_blank rel=noopener>University website</a>':''}<small>Last date to apply</small><br><b>${fmt(a)}</b><p>${closed?'<button disabled>Applications closed</button>':a.link?'<a class="primary" href="'+a.link+'" target="_blank" rel="noopener">Apply Online</a>':'Please check the official advertisement for application instructions.'}</p><div class=actions>${fav(a)}<button class=outline onclick="share(this)">Share admission</button></div>${join.outerHTML.replace('id="join"','')}</section></div></div>`;return
+list.innerHTML+=`<div class="detail"><article class=panel ${a.images.length?"":"hidden"}><b>Advertisement · Tap to zoom</b>${(a.images).map((src,i)=>'<img class=poster onclick="showPic(this)" src="/media/'+src+'" alt="Advertisement '+(i+1)+'">').join('')}</article><div><section class=panel>${badge(a)}<h2 style="margin-top:16px">${a.n}</h2><p>${[a.c,a.p].filter(Boolean).join(' · ')}</p><p>${[a.province,a.level,a.type,a.session].filter(Boolean).join(' · ')}</p><p style='white-space:pre-wrap'>${linked(a.description)}</p>${a.official?'<a href="'+a.official+'" target=_blank rel=noopener>Official website</a>':''}<small>Last date to apply</small><br><b>${fmt(a)}</b><p>${closed?'<button disabled>Applications closed</button>':a.link?'<a class="primary" href="'+a.link+'" target="_blank" rel="noopener">Apply Online</a>':''}</p><div class=actions>${fav(a)}<button class=outline onclick="share(this)">Share post</button></div>${join.outerHTML.replace('id="join"','')}</section></div></div>`;return
 }
 document.querySelector('#title').textContent=pages[r]
-chips.innerHTML=r==='closed'?'':[-1,0,3,7,15].map(x=>'<button class="'+(filter===x?'chosen':'')+'" onclick="filter='+x+';limit=6;render()">'+(x===-1?'All':x===0?'Today':'Next '+x+' days')+'</button>').join('')
-let items=arr.filter(a=>(r==='closed'?a.expires<today:r==='favourites'?saved.includes(a.id):a.expires>=today)&&a.n.toLowerCase().includes(query.value.trim().toLowerCase())&&(r==='closed'||filter<0||a.end&&a.end>=today&&a.end<=today+filter))
+chips.innerHTML=r!=='home'?'':[-1,3].map(x=>'<button class="'+(filter===x?'chosen':'')+'" onclick="filter='+x+';limit=6;render()">'+(x===-1?'All':x===0?'Today':'Next '+x+' days')+'</button>').join('')
+query.placeholder=r==='intern'?'Search internships':'Search notices'
+let items=arr.filter(a=>(r==='home'?a.kind!=='intern':r==='intern'?a.kind==='intern':true)&&(r==='closed'?a.expires<today:r==='favourites'?saved.includes(a.id):a.expires>=today)&&[a.n,a.description,a.c,a.p].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())&&(r!=='home'||filter<0||a.end&&a.end>=today&&a.end<=today+filter))
 let s=sort.selectedIndex
 items.sort((a,b)=>s===0?b.id-a.id:s===3?a.n.localeCompare(b.n):!a.end?1:!b.end?-1:(a.end-b.end)*(s===1?1:-1))
-list.innerHTML='<div class="feed">'+items.slice(0,limit).map(noticeCard).join('')+'</div>'+(items.length>limit?'<button style="margin:auto" class=outline onclick="limit+=6;render()">Load more admissions</button>':'')
-if(!items.length)list.innerHTML='<section class=panel>'+(r==='favourites'&&!saved.length?'Tap the heart on an admission to save it here.':'No matching admissions.')+'<button class=outline onclick="resetList();location.hash=\'home\';render()">View all open admissions</button></section>'
+list.innerHTML='<div class="feed">'+items.slice(0,limit).map(noticeCard).join('')+'</div>'+(items.length>limit?'<button style="margin:auto" class=outline onclick="limit+=6;render()">Load more posts</button>':'')
+if(!items.length)list.innerHTML='<section class=panel>'+(r==='favourites'&&!saved.length?'Tap the heart on an admission to save it here.':'No matching posts.')+'<button class=outline onclick="resetList();location.hash=\'home\';render()">View all open admissions</button></section>'
 }
 function resetList(){query.value='';filter=-1;limit=6;sort.selectedIndex=0}
 query.oninput=sort.onchange=()=>{limit=6;render()}
@@ -125,7 +128,7 @@ window.onhashchange=e=>{if(!e.oldURL.includes('#admission-')){resetList();scroll
 let contact=''
 async function refresh(){
 try{
-let res=await fetch('/api/list',{cache:'no-store'})
+let res=await fetch('/api/list?feed=2',{cache:'no-store'})
 if(!res.ok)throw Error()
 const result=await res.json()
 data=result.entries.map(a=>Object.fromEntries(Object.entries(a).map(([k,v])=>[k,typeof v==='string'?escapeText(v):v])))
