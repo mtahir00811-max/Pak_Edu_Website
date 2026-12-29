@@ -5,7 +5,7 @@ const json=(x,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'pri
 function check(b,m='Invalid input',s=400){if(!b)throw Object.assign(new Error(m),{codeHTTP:s})}
 const keys=a=>a.images.flatMap(x=>[x,x+'-sm'])
 const parse=r=>({...JSON.parse(r.body),id:r.id,created:r.created,expires:r.expires})
-async function handler(req,env){
+async function handler(req,env,ctx){
 const url=new URL(req.url),p=url.pathname,post=req.method==='POST',bucket={}
 const q=(sql,...args)=>args.length?env.DB.prepare(sql).bind(...args):env.DB.prepare(sql),all=async(...args)=>(await q(...args).all()).results
 bucket.get=async key=>{const rows=await all('SELECT content FROM media WHERE name=? ORDER BY part',key);return rows.length?{body:new Blob(rows.map(r=>new Uint8Array(r.content)))}:null}
@@ -23,6 +23,10 @@ const support=JSON.parse((await q('SELECT body FROM settings WHERE id=1').first(
 return new Response(assets[p].replaceAll(defaultSupport,validSupport(support)?support:defaultSupport),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}})}
 if(!p.startsWith('/api/')){
 const file=p==='/'?'/index.html':p==='/admin'||p==='/admin/'?'/admin.html':p
+if(file==='/index.html'){
+ const html=assets[file].replace('<script src="main.js"></script>',()=>'<script>'+assets['/main.js']+'</script>')
+ return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public,max-age=60','X-PakEdu-Shell':'151','X-Content-Type-Options':'nosniff'}})
+}
 if(!Object.hasOwn(assets,file))return new Response('Not found',{status:404})
 return new Response(assets[file],{headers:{'Content-Type':(file.endsWith('js')?'application/javascript':'text/html')+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
 if(post)check(req.headers.get('X-Portal')==='1'&&(!req.headers.get('Origin')||req.headers.get('Origin')===url.origin),'Request rejected',403)
@@ -103,6 +107,36 @@ if(post&&p==='/api/logout'){
 if(account)await q('UPDATE credentials SET token_hash=NULL,expires_at=0 WHERE token_hash=?',await digest(secret)).run()
 return json({ok:true})}
 
+// Only anonymous public reads take this path. The home page never waits for cleanup.
+if(p==='/api/list'&&req.method==='GET'&&!secret&&!invite){
+ const cutoff=day()-7
+ const [prefs,items,expired]=await env.DB.batch([
+  q('SELECT body FROM settings WHERE id=1'),
+  q('SELECT id,body,created,expires FROM posts WHERE expires>=? ORDER BY created DESC',cutoff),
+  q('SELECT id,body FROM posts WHERE expires<? LIMIT 5',cutoff)
+ ])
+ if(expired.results.length){
+  const clean=async()=>{for(const r of expired.results){
+    const res=await q('DELETE FROM posts WHERE id=? AND expires<?',r.id,cutoff).run()
+    if(res.meta.changes)await bucket.delete(keys(parse(r)))
+  }}
+  if(ctx?.waitUntil)ctx.waitUntil(clean().catch(()=>{}))
+  else await clean()
+ }
+ const settings=JSON.parse(prefs.results[0]?.body||'{}')
+ if(!validSupport(settings.support))settings.support=defaultSupport
+ const entries=[]
+ for(const r of items.results){
+  const item=parse(r)
+  if(!v2&&item.kind==='intern')continue
+  delete item.sizes
+  delete item.created
+  item.isNew=now-r.created<7200000
+  if(!item.end){item.closed=item.expires<day();delete item.expires}
+  entries.push(item)
+ }
+ return json({feedVersion:2,entries,settings,owner:false,admin:false,members:[],email:'',bytes:0})
+}
 const settings=JSON.parse((await q('SELECT body FROM settings WHERE id=1').first())?.body||'{}')
 if(!validSupport(settings.support))settings.support=defaultSupport
 if(p==='/api/list'||p==='/api/admin'){
@@ -211,7 +245,7 @@ const removed=keys(old).filter(x=>!keys(a).includes(x));if(removed.length)await 
 return json({id:saved})
 }catch(e){if(created.length)await bucket.delete(created);throw e}
 }
-export default {async fetch(req,env){try{return await handler(req,env)}catch(e){return json({error:e.codeHTTP?e.message:'Request failed. Please check your connection and try again.'},e.codeHTTP||500)}}}
+export default {async fetch(req,env,ctx){try{return await handler(req,env,ctx)}catch(e){return json({error:e.codeHTTP?e.message:'Request failed. Please check your connection and try again.'},e.codeHTTP||500)}}}
 
 async function socialRoutes({req,env,url,p,post,q,all,owner,email,primary,secret,digest,now}){
  const origin='https://pakedu-admissions.mtahir00811.workers.dev'
