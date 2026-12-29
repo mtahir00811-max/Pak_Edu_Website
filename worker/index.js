@@ -27,9 +27,9 @@ if(!Object.hasOwn(assets,file))return new Response('Not found',{status:404})
 return new Response(assets[file],{headers:{'Content-Type':(file.endsWith('js')?'application/javascript':'text/html')+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
 if(post)check(req.headers.get('X-Portal')==='1'&&(!req.headers.get('Origin')||req.headers.get('Origin')===url.origin),'Request rejected',403)
 
-const primary='msabawoon443@gmail.com'
+const primary='bae4b15c31dc446f117dcf064b00306876462805bf00a26c71912b5cee53f6ec'
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,'0')).join('')
-const allowed=async e=>e===primary||!!await q("SELECT email FROM members WHERE email=? AND access='active'",e).first()
+const allowed=async e=>await digest(e)===primary||!!await q("SELECT email FROM members WHERE email=? AND access='active'",e).first()
 const invite=req.headers.get('X-Setup-Key')
 const setup=invite&&await q('SELECT email FROM invites WHERE digest=? AND expiry>?',await digest(invite),Date.now()).first()
 const setupEmail=setup&&await allowed(setup.email)?setup.email:null
@@ -61,7 +61,18 @@ await q('UPDATE credentials SET token_hash=?,expires_at=?,attempts=0,window_end=
 return json({token})}
 const secret=req.headers.get('X-Admin-Session')
 const account=secret&&await q('SELECT email FROM credentials WHERE token_hash=? AND expires_at>?',await digest(secret),now).first()
-const email=account?.email||'',owner=email===primary,admin=!!email&&await allowed(email)
+const email=account?.email||'',owner=!!email&&await digest(email)===primary,admin=!!email&&await allowed(email)
+
+const v2=url.searchParams.get('feed')==='2'
+const views=()=>q('CREATE TABLE IF NOT EXISTS post_views(id INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,n INTEGER NOT NULL)').run()
+if(p==='/api/view'&&post){
+ const {id}=await req.json();check(Number.isSafeInteger(id)&&id>0)
+ await views()
+ await q('INSERT INTO post_views SELECT id,1 FROM posts WHERE id=? ON CONFLICT(id) DO UPDATE SET n=n+1',id).run()
+ return json({ok:true})
+}
+const meta=()=>socialRoutes({req,env,url,p,post,q,all,owner,email,primary,secret,digest,now})
+if(p.startsWith('/api/social/'))return meta()
 if(p==='/api/apk-count'){
   check(owner&&!post,'Owner only',403)
   const repo=url.searchParams.get('repo')||'mtahir00811-max/PakEdu-App'
@@ -99,13 +110,24 @@ const manage=p==='/api/admin';check(!manage||admin,'Sign in with your authorised
 const expired=await all('SELECT * FROM posts WHERE expires<? LIMIT 20',day()-7)
 for(const r of expired){const res=await q('DELETE FROM posts WHERE id=? AND expires<?',r.id,day()-7).run();if(res.meta.changes)await bucket.delete(keys(parse(r)))}
 const rows=await all('SELECT * FROM posts WHERE expires>=? ORDER BY created DESC',day()-7)
-const entries=rows.filter(r=>!manage||owner||r.author===email).map(r=>({...parse(r),...(manage&&owner?{author:r.author}:{created:undefined,isNew:Date.now()-r.created<7200000})}))
+const entries=rows.filter(r=>(v2||parse(r).kind!=='intern')&&(!manage||owner||r.author===email)).map(r=>({...parse(r),...(manage&&owner?{author:r.author}:{created:undefined,isNew:Date.now()-r.created<7200000})}))
 if(!manage)for(const item of entries){
 delete item.sizes
 if(!item.end){item.closed=item.expires<day();delete item.expires}
 }
 const members=manage&&owner?await all('SELECT * FROM members'):[] 
-return json({entries,settings,admin,owner:manage&&owner,members,email:manage?email:'',bytes:manage&&owner?rows.reduce((s,r)=>s+parse(r).sizes.reduce((a,b)=>a+b,0),0):0})}
+let social
+if(manage&&owner&&v2){
+ await views()
+ const counts=new Map((await all('SELECT * FROM post_views')).map(r=>[r.id,r.n]))
+ social=await meta()
+ const shares=await all('SELECT id,network,status FROM social_jobs')
+ for(const a of entries){
+ a.views=counts.get(a.id)||0
+ a.shares=shares.filter(r=>r.id===a.id).map(r=>r.network+' • '+r.status).join(' / ')||undefined
+ }
+}
+return json({feedVersion:2,social,entries,settings,admin,owner:manage&&owner,members,email:manage?email:'',bytes:manage&&owner?rows.reduce((s,r)=>s+parse(r).sizes.reduce((a,b)=>a+b,0),0):0})}
 check(post&&admin,'Access denied',403)
 if(p==='/api/member'||p==='/api/settings'){
 check(owner,'Owner only',403);const b=await req.json()
@@ -147,12 +169,14 @@ const old=row?parse(row):{images:[],sizes:[]}
 if(p==='/api/delete'){check(owner&&row,'Owner only',403);await q('DELETE FROM posts WHERE id=?',id).run();await bucket.delete(keys(old));return json({ok:true})}
 check(split||p==='/api/save')
 const form=split?null:await req.formData(),b=split?payload.data:JSON.parse(form.get('data'))
-const a={images:[],sizes:[],e:!!b.e}
+const intern=b.kind==='intern'
+check(!row||(old.kind==='intern')===intern,'Cannot change post type')
+const a={kind:intern?'intern':'admission',images:[],sizes:[],e:!!b.e}
 for(const k of ['n','c','p','province','type','level','session','description','link','official']){
 a[k]=String(b[k]||'').trim();check(a[k].length<=(k==='description'?3000:1024))
 if((k==='link'||k==='official')&&a[k]){const u=new URL(a[k]);check(u.protocol==='https:'&&!u.username&&!u.password,'Use an HTTPS link');a[k]=u.href}}
 const expires=Date.parse(b.date+'T00:00:00Z')/86400000
-check(a.n&&Number.isInteger(expires)&&expires>=day()-7&&b.order.length>=1&&b.order.length<=5,'Check name, date and images')
+check(a.n&&Number.isInteger(expires)&&expires>=day()-7&&b.order.length>=(intern?0:1)&&b.order.length<=5,'Check name, date and images')
 a.end=b.unknown?null:expires;if(!a.end)a.e=false
 const created=[]
 try{
@@ -187,4 +211,146 @@ const removed=keys(old).filter(x=>!keys(a).includes(x));if(removed.length)await 
 return json({id:saved})
 }catch(e){if(created.length)await bucket.delete(created);throw e}
 }
-export default {async fetch(req,env){try{return await handler(req,env)}catch(e){console.error(e.message);return json({error:e.codeHTTP?e.message:'Request failed. Please check your connection and try again.'},e.codeHTTP||500)}}}
+export default {async fetch(req,env){try{return await handler(req,env)}catch(e){return json({error:e.codeHTTP?e.message:'Request failed. Please check your connection and try again.'},e.codeHTTP||500)}}}
+
+async function socialRoutes({req,env,url,p,post,q,all,owner,email,primary,secret,digest,now}){
+ const origin='https://pakedu-admissions.mtahir00811.workers.dev'
+ const redirect=origin+'/api/social/callback'
+ const version=env.META_VERSION||'v23.0'
+ const client_id=env.META_APP_ID,client_secret=env.META_APP_SECRET,pageId=String(env.META_PAGE_ID||'')
+ const configured=!!(client_id&&client_secret&&/^\d+$/.test(pageId)&&/^v\d+\.\d+$/.test(version))
+ const route=p.split('/').pop()
+ const publicRoute=['callback','image'].includes(route)&&!post
+ check(owner||publicRoute,'Owner only',403)
+ if(publicRoute)check(url.origin===origin,'Wrong callback host')
+ if(route==='image'){
+ const key=url.searchParams.get('key')
+ check(key&&/^[a-f0-9-]{36}$/.test(key))
+ const row=await q('SELECT jpeg FROM social_images WHERE k=? AND expiry>?',key,now).first()
+ check(row,'Image expired',404)
+ return new Response(new Uint8Array(row.jpeg),{headers:{'Content-Type':'image/jpeg','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
+ }
+ await env.DB.batch([
+ q('CREATE TABLE IF NOT EXISTS social_accounts(network TEXT PRIMARY KEY,page TEXT,account TEXT,label TEXT,token BLOB,expiry INTEGER)'),
+ q('CREATE TABLE IF NOT EXISTS social_auth(state TEXT PRIMARY KEY,network TEXT,session TEXT,expiry INTEGER)'),
+ q('CREATE TABLE IF NOT EXISTS social_jobs(id INTEGER REFERENCES posts(id) ON DELETE CASCADE,network TEXT,status TEXT,PRIMARY KEY(id,network))'),
+ q('CREATE TABLE IF NOT EXISTS social_images(k TEXT PRIMARY KEY,expiry INTEGER,jpeg BLOB)')])
+ await env.DB.batch([
+ q('DELETE FROM social_images WHERE expiry<=?',now),q('DELETE FROM social_auth WHERE expiry<=?',now),q('DELETE FROM social_accounts WHERE expiry<=?',now)])
+ if(route==='status'||p==='/api/admin'){
+ const status={configured,facebook:false,instagram:false}
+ if(configured)for(const r of await all('SELECT network,label FROM social_accounts WHERE page=?',pageId)){status[r.network]=true;status[r.network+'Name']=r.label}
+ return p==='/api/admin'?status:json(status)
+ }
+ check(configured,'Finish Meta setup on Cloudflare first.',409)
+ const data=post?await req.json():{}
+ let net=data.network
+ if(!publicRoute)check(post&&['facebook','instagram'].includes(net))
+ const graph=async(path,params,token,write=false)=>{
+ const form=new URLSearchParams(params)
+ const headers=token?{Authorization:'Bearer '+token}:{}
+ const res=await fetch('https://graph.facebook.com/'+version+'/'+path+(write?'':'?'+form),{headers,method:write?'POST':'GET',body:write?form:undefined,redirect:'error',signal:AbortSignal.timeout(15000)})
+ const result=await res.json()
+ if(!res.ok||result.error) {
+ if(result.error?.code===190&&net)await q('DELETE FROM social_accounts WHERE network=?',net).run()
+ check(false,'Meta declined the request ('+Number(result.error?.code||res.status)+'). Check account permissions and reconnect if needed.',502)
+ }
+ return result
+ }
+ const enc=new TextEncoder()
+ async function protect(value,decode=false){
+ const key=await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',enc.encode('pakedu:oauth:'+client_secret)),'AES-GCM',false,['encrypt','decrypt'])
+ const bytes=decode?new Uint8Array(value):null
+ const iv=decode?bytes.slice(0,12):crypto.getRandomValues(new Uint8Array(12))
+ const opts={name:'AES-GCM',iv,additionalData:enc.encode(net+':'+pageId)}
+ if(decode)return new TextDecoder().decode(await crypto.subtle.decrypt(opts,key,bytes.slice(12)))
+ const ct=await crypto.subtle.encrypt(opts,key,enc.encode(value))
+ return new Uint8Array([...iv,...new Uint8Array(ct)]).buffer
+ }
+ if(route==='disconnect'){
+ await q('DELETE FROM social_accounts WHERE network=?',net).run()
+ await q('DELETE FROM social_auth WHERE network=?',net).run()
+ return json({ok:true})
+ }
+ if(route==='connect'){
+ const state=crypto.randomUUID()+crypto.randomUUID()
+ await q('INSERT INTO social_auth VALUES(?,?,?,?)',await digest(state),net,await digest(secret),now+600000).run()
+ const scope='pages_show_list,pages_read_engagement,'+(net==='facebook'?'pages_manage_posts':'instagram_basic,instagram_content_publish')
+ return json({url:'https://www.facebook.com/'+version+'/dialog/oauth?'+new URLSearchParams({client_id,redirect_uri:redirect,state,scope,response_type:'code'})})
+ }
+ if(route==='callback'){
+ const state=await digest(url.searchParams.get('state')||'')
+ const auth=await q('DELETE FROM social_auth WHERE state=? AND expiry>? RETURNING network,session',state,now).first()
+ const holder=auth&&await q('SELECT email FROM credentials WHERE token_hash=? AND expires_at>?',auth.session,now).first()
+ check(holder&&await digest(holder.email)===primary,'Session expired. Return to PakEdu and reconnect.',403)
+ net=auth.network
+ const code=url.searchParams.get('code')
+ check(code,'Connection cancelled. Return to PakEdu.')
+ const short=await graph('oauth/access_token',{client_id,client_secret,redirect_uri:redirect,code})
+ const long=await graph('oauth/access_token',{client_id,client_secret,grant_type:'fb_exchange_token',fb_exchange_token:short.access_token})
+ const ig=net==='instagram'
+ const pages=await graph('me/accounts',{limit:100,fields:'id,name,access_token'+(ig?',instagram_business_account{id,username}':'')},long.access_token)
+ const page=pages.data.find(x=>x.id===pageId)
+ check(page&&page.access_token,'Select the configured Facebook Page and grant access.')
+ const account=ig?page.instagram_business_account:page
+ check(account?.id,'Check that a professional Instagram account is linked to this Page.')
+ const grants=await graph('me/permissions',{},long.access_token)
+ for(const perm of ig?['instagram_basic','instagram_content_publish']:['pages_manage_posts'])
+ check(grants.data.some(g=>g.permission===perm&&g.status==='granted'),'Publishing permission missing.')
+ const label=ig?'@'+account.username:page.name
+ await q('INSERT OR REPLACE INTO social_accounts VALUES(?,?,?,?,?,?)',net,pageId,account.id,label,await protect(ig?long.access_token:page.access_token),now+1000*(long.expires_in||3600)).run()
+ return new Response('Connected '+label+'. Return to PakEdu and refresh Social accounts.',{headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}})
+ }
+ check(route==='share'&&post)
+ const {id,caption,jpeg}=data
+ check(Number.isSafeInteger(id)&&typeof caption==='string'&&caption.trim()&&caption.length<=2200,'Check caption (max 2200).')
+ check(await q('SELECT id FROM posts WHERE id=? AND author=?',id,email).first(),'Only your own posts can be shared.',403)
+ const acc=await q('SELECT * FROM social_accounts WHERE network=? AND page=?',net,pageId).first()
+ check(acc,'Please connect this account again.',409)
+ const token=await protect(acc.token,true)
+ const key=crypto.randomUUID()
+ const image=origin+'/api/social/image?key='+key
+ let bytes
+ if(jpeg){
+ check(typeof jpeg==='string'&&jpeg.length<2400000,'Image too large')
+ const raw=atob(jpeg)
+ check(raw.startsWith('\xff\xd8\xff'),'JPEG required')
+ bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer
+ }
+ check(bytes||net==='facebook','Instagram needs a poster.')
+ const lock=await q("INSERT INTO social_jobs VALUES(?,?,'sharing') ON CONFLICT(id,network) DO UPDATE SET status='sharing' WHERE status='failed'",id,net).run()
+ if(!lock.meta.changes){
+ const prev=await q('SELECT status FROM social_jobs WHERE id=? AND network=?',id,net).first()
+ if(prev.status==='published')return json({ok:true})
+ return json({error:'Check Meta before sharing again. Delivery not confirmed.'},409)
+ }
+ let sending=false
+ try{
+ if(bytes)await q('INSERT INTO social_images VALUES(?,?,?)',key,now+900000,bytes).run()
+ let result
+ if(net==='facebook'){
+ sending=true
+ result=await graph(pageId+(bytes?'/photos':'/feed'),bytes?{url:image,caption}:{message:caption},token,true)
+ }else{
+ const container=await graph(acc.account+'/media',{image_url:image,caption},token,true)
+ let ready=false
+ for(let i=0;i<6;i++){
+ await new Promise(r=>setTimeout(r,3000))
+ const progress=await graph(container.id,{fields:'status_code'},token)
+ if(progress.status_code==='FINISHED'){ready=true;break}
+ if(['ERROR','EXPIRED'].includes(progress.status_code))break
+ }
+ check(ready,'Instagram poster did not finish processing.',502)
+ sending=true
+ result=await graph(acc.account+'/media_publish',{creation_id:container.id},token,true)
+ }
+ if(!result.id)throw Error()
+ await q("UPDATE social_jobs SET status='published' WHERE id=? AND network=?",id,net).run()
+ return json({ok:true})
+ }catch(e){
+ const uncertain=sending&&!e.codeHTTP
+ await q('UPDATE social_jobs SET status=? WHERE id=? AND network=?',uncertain?'check Meta':'failed',id,net).run()
+ if(uncertain)return json({error:'Delivery uncertain. Check Meta to avoid duplicates.'},409)
+ throw e
+ }finally{if(bytes)await q('DELETE FROM social_images WHERE k=?',key).run()}
+}
